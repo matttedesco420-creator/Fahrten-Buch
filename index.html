@@ -782,11 +782,43 @@
         <span class="u">km</span>
       </div>
       <div class="row-actions">
+        ${t.status !== 'aktiv' ? `<button class="icon-btn" data-retour="${t.id}" aria-label="Als Rückfahrt speichern" title="Als Rückfahrt speichern">↺</button>` : ''}
         <button class="icon-btn" data-edit="${t.id}" aria-label="Bearbeiten">✎</button>
         <button class="icon-btn" data-del="${t.id}" aria-label="Löschen">✕</button>
       </div>
     `;
     return row;
+  }
+
+  // ---------- Rückfahrt aus einer bestehenden Fahrt anlegen ----------
+  // Dreht Start/Ziel (inkl. Koordinaten) um und übernimmt den bisherigen
+  // End-km-Stand als neuen Start-km-Stand (Kilometerstand-Kontinuität).
+  function openReturnTripForm(original){
+    const reversed = {
+      datum: original.datum,
+      tagesNummer: nextTagesNummer(original.datum, null),
+      zweck: original.zweck || '',
+      start: original.ziel || '',
+      ziel: original.start || '',
+      kmStart: (typeof original.kmEnde === 'number') ? original.kmEnde : null,
+      kmEnde: null,
+      notiz: '',
+      kategorie: original.kategorie || 'dienstlich',
+      fahrzeug: original.fahrzeug || null,
+      startLat: original.zielLat, startLon: original.zielLon,
+      zielLat: original.startLat, zielLon: original.startLon
+    };
+    // End-km-Stand gleich mitberechnen: bisheriger Start-km-Stand (= neuer
+    // km-Stand) plus die auf der Hinfahrt gefahrene Strecke (effektiv, sonst
+    // theoretisch) -- als Vorschlag, der sich wie jeder andere Wert noch
+    // anpassen lässt.
+    if(typeof reversed.kmStart === 'number'){
+      const vermuteteStrecke = tripDistance(original);
+      if(vermuteteStrecke > 0){
+        reversed.kmEnde = Math.round((reversed.kmStart + vermuteteStrecke) * 10) / 10;
+      }
+    }
+    openForm(reversed, true);
   }
 
   function escapeHtml(str){
@@ -804,7 +836,10 @@
     closeCarsPanel();
     const mode = forceCreate ? 'create' : (!trip ? 'start' : (trip.status === 'aktiv' ? 'complete' : 'edit'));
     currentFormMode = mode;
-    editingId = trip ? trip.id : null;
+    // Bei forceCreate (z.B. Rückfahrt aus einer bestehenden Fahrt ableiten)
+    // ist "trip" nur ein Daten-Vorbild zum Vorausfüllen -- es darf NIE die
+    // Original-Fahrt überschreiben, deshalb bleibt editingId dann leer.
+    editingId = (trip && !forceCreate) ? trip.id : null;
 
     const titles = { start: 'Fahrt starten', complete: 'Fahrt abschließen', edit: 'Fahrt bearbeiten', create: 'Fahrt erstellen' };
     formTitle.textContent = titles[mode];
@@ -986,6 +1021,37 @@
     } else {
       preview.textContent = '–';
     }
+  }
+
+  // Ergänzt automatisch das jeweils fehlende Feld aus den beiden anderen:
+  // Start-km-Stand, End-km-Stand, gefahrene Kilometer (manuell). Sobald
+  // genau zwei davon eine gültige Zahl enthalten und das dritte leer ist,
+  // wird das leere Feld ausgerechnet. Wird nur beim Verlassen eines Feldes
+  // ausgelöst (nicht bei jedem Tastendruck), damit es nicht ins Tippen eingreift.
+  let suppressAutoFillKm = false;
+  function autoFillKmStand(){
+    if(suppressAutoFillKm) return;
+    const startRaw = $('f-kmstart').value.trim();
+    const endeRaw = $('f-kmende').value.trim();
+    const manuellRaw = $('f-kmmanuell').value.trim();
+
+    const start = startRaw !== '' ? parseFloat(startRaw) : null;
+    const ende = endeRaw !== '' ? parseFloat(endeRaw) : null;
+    const manuell = manuellRaw !== '' ? parseFloat(manuellRaw) : null;
+
+    const hasStart = typeof start === 'number' && !isNaN(start);
+    const hasEnde = typeof ende === 'number' && !isNaN(ende);
+    const hasManuell = typeof manuell === 'number' && !isNaN(manuell) && manuell >= 0;
+
+    suppressAutoFillKm = true;
+    if(hasStart && hasManuell && !hasEnde){
+      $('f-kmende').value = Math.round((start + manuell) * 10) / 10;
+    } else if(hasEnde && hasManuell && !hasStart){
+      $('f-kmstart').value = Math.round((ende - manuell) * 10) / 10;
+    }
+    suppressAutoFillKm = false;
+
+    updateKmPreview();
   }
 
   // ---------- Adress-Erkennung (Text -> Koordinaten) ----------
@@ -1644,8 +1710,10 @@
   // daher zusätzlich auf 'change' und 'blur' reagieren:
   $('f-kmstart').addEventListener('change', updateKmPreview);
   $('f-kmende').addEventListener('change', updateKmPreview);
-  $('f-kmstart').addEventListener('blur', updateKmPreview);
-  $('f-kmende').addEventListener('blur', updateKmPreview);
+  $('f-kmstart').addEventListener('blur', () => { updateKmPreview(); autoFillKmStand(); });
+  $('f-kmende').addEventListener('blur', () => { updateKmPreview(); autoFillKmStand(); });
+  $('f-kmmanuell').addEventListener('blur', autoFillKmStand);
+  $('f-kmmanuell').addEventListener('change', autoFillKmStand);
   $('f-start').addEventListener('input', () => {
     if($('f-start').value.trim() !== lastGeocodedStart) formStartCoords = null;
   });
@@ -1674,12 +1742,21 @@
   tripListEl.addEventListener('click', (e) => {
     const editId = e.target.closest('[data-edit]')?.dataset.edit;
     const delId = e.target.closest('[data-del]')?.dataset.del;
+    const retourId = e.target.closest('[data-retour]')?.dataset.retour;
     if(editId){
       const trip = trips.find(t => t.id === editId);
       if(trip) openForm(trip);
     }
     if(delId){
       deleteTrip(delId);
+    }
+    if(retourId){
+      if(activeTrip()){
+        alert('Es ist bereits eine Fahrt aktiv. Bitte zuerst abschließen oder verwerfen, bevor eine Rückfahrt erstellt wird.');
+        return;
+      }
+      const trip = trips.find(t => t.id === retourId);
+      if(trip) openReturnTripForm(trip);
     }
   });
   $('clearAllBtn').addEventListener('click', async () => {
