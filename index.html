@@ -441,6 +441,7 @@
       </div>
       <div class="km-diff">Effektive Strecke (aus km-Stand): <span class="val" id="kmDiffPreview">–</span> km</div>
       <div class="km-diff" style="margin-top:-8px;">Beide km-Stände ausfüllen, nur einen (wird trotzdem gespeichert) oder keinen – die Strecke wird dann wenn möglich automatisch aus Start-/Zielort berechnet.</div>
+      <div class="km-diff">Errechnete km (GPS-Route Start → Ziel): <span class="val" id="routeKmPreview">–</span> km</div>
       <div class="gps-status" id="routeStatus"></div>
 
       <div class="field" style="margin-top:12px;">
@@ -878,6 +879,7 @@
     closeFahrzeugDropdown();
     hideAllFavChips();
     updateKmPreview();
+    updateRouteKmPreview();
     formPanel.classList.remove('hidden');
     formPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
@@ -1052,6 +1054,31 @@
     suppressAutoFillKm = false;
 
     updateKmPreview();
+  }
+
+  // Zeigt die per GPS-Route errechnete Strecke zwischen Start- und Zielort
+  // live im Feld "Errechnete km" an, sobald für beide Orte Koordinaten
+  // bekannt sind (nach Adresseingabe, GPS-Erfassung, Kartenauswahl oder
+  // Favoriten-Auswahl). Ein Zähler verhindert, dass eine spätere, schon
+  // überholte Anfrage eine neuere Anzeige wieder überschreibt.
+  let routeKmPreviewToken = 0;
+  async function updateRouteKmPreview(){
+    const el = $('routeKmPreview');
+    if(!el) return;
+    if(!formStartCoords || !formZielCoords){
+      el.textContent = '–';
+      return;
+    }
+    const myToken = ++routeKmPreviewToken;
+    el.textContent = '…';
+    try{
+      const km = await routeDistanceKm(formStartCoords, formZielCoords);
+      if(myToken !== routeKmPreviewToken) return;
+      el.textContent = km.toFixed(1);
+    }catch(e){
+      if(myToken !== routeKmPreviewToken) return;
+      el.textContent = '–';
+    }
   }
 
   // ---------- Adress-Erkennung (Text -> Koordinaten) ----------
@@ -1385,6 +1412,7 @@
         ? `Standort übernommen (Genauigkeit nur ±${Math.round(accuracy)}m – Adresse ggf. prüfen).`
         : geo.statusText;
       btn.disabled = false;
+      updateRouteKmPreview();
     }, (err) => {
       gpsStatus.textContent = 'Standort konnte nicht ermittelt werden: ' + err.message;
       gpsStatus.classList.add('error');
@@ -1477,6 +1505,7 @@
       lastGeocodedZiel = geo.formatted;
     }
     updateKmPreview();
+    updateRouteKmPreview();
     closeMapPicker();
   }
 
@@ -1514,6 +1543,7 @@
           lastGeocodedZiel = fav.address;
         }
         updateKmPreview();
+        updateRouteKmPreview();
         hideAllFavChips();
       });
       const del = document.createElement('button');
@@ -1732,12 +1762,14 @@
     if(!val || val === lastGeocodedStart) return;
     lastGeocodedStart = val;
     formStartCoords = await geocodeField('f-start', gpsStatus);
+    updateRouteKmPreview();
   });
   $('f-ziel').addEventListener('blur', async () => {
     const val = $('f-ziel').value.trim();
     if(!val || val === lastGeocodedZiel) return;
     lastGeocodedZiel = val;
     formZielCoords = await geocodeField('f-ziel', gpsStatus);
+    updateRouteKmPreview();
   });
   tripListEl.addEventListener('click', (e) => {
     const editId = e.target.closest('[data-edit]')?.dataset.edit;
