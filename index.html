@@ -494,6 +494,25 @@
     </div>
   </div>
 
+  <div class="form-panel hidden" id="profilePanel">
+    <div class="form-title">Profil</div>
+    <div class="km-diff" style="margin-top:-4px; margin-bottom:14px;">Der Name erscheint im Excel-Export. Das Kilometergeld wird dort als „Preis pro km" vorbelegt (in Excel weiterhin änderbar).</div>
+
+    <div class="field">
+      <label for="profile-name">Name (optional)</label>
+      <input type="text" id="profile-name" placeholder="z. B. Max Mustermann" autocomplete="name">
+    </div>
+    <div class="field">
+      <label for="profile-kmgeld">Kilometergeld (€ pro km)</label>
+      <input type="text" id="profile-kmgeld" inputmode="decimal" placeholder="0,30">
+    </div>
+
+    <div class="form-actions">
+      <button class="btn-cancel" id="profileCancelBtn">Schließen</button>
+      <button class="btn-primary" id="profileSaveBtn">Speichern</button>
+    </div>
+  </div>
+
   <div class="map-modal hidden" id="mapModal">
     <div class="map-modal-inner">
       <div class="map-modal-header">
@@ -516,6 +535,7 @@
   <div class="empty-state hidden" id="emptyState">Noch keine Fahrten in diesem Monat.<br>Tippe auf „+ Neue Fahrt", um zu starten.</div>
 
   <button class="footer-link" id="manageCarsBtn">🚗 Fahrzeuge verwalten</button>
+  <button class="footer-link" id="profileBtn">👤 Profil &amp; Kilometergeld</button>
   <button class="footer-link" id="clearAllBtn">Alle Daten löschen</button>
 </div>
 
@@ -524,6 +544,9 @@
   const STORAGE_KEY = 'fahrtenbuch:trips';
   const CARS_KEY = 'fahrtenbuch:cars';
   const ADDR_FAV_KEY = 'fahrtenbuch:addressFavorites';
+  const PROFILE_KEY = 'fahrtenbuch:profile';
+  const DEFAULT_KM_GELD = 0.30;
+  let profile = { name: '', kmGeld: DEFAULT_KM_GELD };
   let trips = [];
   let cars = []; // [{ name, favorit: boolean }, ...] max. 3 Einträge
   let addressFavorites = []; // [{ id, label, address, lat, lon }, ...]
@@ -556,6 +579,54 @@
   const carsPanel = $('carsPanel');
 
   const MONTH_NAMES = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+
+  // ---------- Profil (Name, Kilometergeld): Laden/Speichern ----------
+  function loadProfile(){
+    try{
+      const raw = localStorage.getItem(PROFILE_KEY);
+      const p = raw ? JSON.parse(raw) : null;
+      profile = {
+        name: (p && typeof p.name === 'string') ? p.name : '',
+        kmGeld: (p && typeof p.kmGeld === 'number' && isFinite(p.kmGeld) && p.kmGeld >= 0) ? p.kmGeld : DEFAULT_KM_GELD
+      };
+    }catch(e){
+      profile = { name: '', kmGeld: DEFAULT_KM_GELD };
+    }
+  }
+
+  function persistProfile(){
+    try{
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+      return true;
+    }catch(e){
+      alert('Profil konnte nicht gespeichert werden.');
+      return false;
+    }
+  }
+
+  function openProfilePanel(){
+    closeForm();
+    closeCarsPanel();
+    $('profile-name').value = profile.name || '';
+    $('profile-kmgeld').value = String(profile.kmGeld).replace('.', ',');
+    $('profilePanel').classList.remove('hidden');
+    $('profilePanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function closeProfilePanel(){
+    $('profilePanel').classList.add('hidden');
+  }
+
+  function saveProfile(){
+    const raw = $('profile-kmgeld').value.trim().replace(',', '.');
+    const kmGeld = raw === '' ? DEFAULT_KM_GELD : parseFloat(raw);
+    if(isNaN(kmGeld) || kmGeld < 0 || kmGeld > 100){
+      alert('Bitte ein gültiges Kilometergeld eingeben, z. B. 0,30.');
+      return;
+    }
+    profile = { name: $('profile-name').value.trim(), kmGeld: kmGeld };
+    if(persistProfile()) closeProfilePanel();
+  }
 
   // ---------- Fahrzeuge: Laden/Speichern ----------
   function loadCars(){
@@ -835,6 +906,7 @@
 
   function openForm(trip, forceCreate){
     closeCarsPanel();
+    closeProfilePanel();
     const mode = forceCreate ? 'create' : (!trip ? 'start' : (trip.status === 'aktiv' ? 'complete' : 'edit'));
     currentFormMode = mode;
     // Bei forceCreate (z.B. Rückfahrt aus einer bestehenden Fahrt ableiten)
@@ -966,6 +1038,7 @@
   // ---------- Fahrzeugverwaltung (Panel) ----------
   function openCarsPanel(){
     closeForm();
+    closeProfilePanel();
     for(let i = 0; i < 3; i++){
       $('car-name-' + i).value = (cars[i] && cars[i].name) || '';
     }
@@ -1664,12 +1737,12 @@
 
     const lastDataRow = rows.length + 1; // Zeile 1 = Header
     const totalKmValue = rows.reduce((sum, r) => sum + (typeof r[10] === 'number' ? r[10] : 0), 0);
-    const defaultPricePerKm = 0.30;
+    const defaultPricePerKm = profile.kmGeld; // aus dem Profil (Standard 0,30 €)
 
     // ---- Arbeitsblatt "Zusammenfassung" (wird als erstes Blatt angezeigt) ----
     const wsSummary = XLSX.utils.aoa_to_sheet([
       ['Fahrtenbuch – Zusammenfassung'],
-      [],
+      profile.name ? ['Name', profile.name] : [],
       ['Gesamt Abrechnungs-Kilometer', totalKmValue],
       [],
       ['Preis pro km (€)', defaultPricePerKm],
@@ -1799,6 +1872,9 @@
   });
 
   $('manageCarsBtn').addEventListener('click', openCarsPanel);
+  $('profileBtn').addEventListener('click', openProfilePanel);
+  $('profileCancelBtn').addEventListener('click', closeProfilePanel);
+  $('profileSaveBtn').addEventListener('click', saveProfile);
   $('carsCancelBtn').addEventListener('click', closeCarsPanel);
   $('carsSaveBtn').addEventListener('click', saveCars);
   document.querySelectorAll('.fav-btn').forEach(btn => {
@@ -1806,6 +1882,7 @@
   });
 
   loadCars();
+  loadProfile();
   loadAddressFavorites();
   loadTrips();
 
